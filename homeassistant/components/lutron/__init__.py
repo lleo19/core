@@ -4,26 +4,33 @@ from dataclasses import dataclass
 import logging
 from typing import Any, cast
 
+import voluptuous as vol
+
 from pylutron import (
+    Blind,
     Button,
+    HVAC,
     Keypad,
     Led,
     Lutron,
     LutronException,
+    Motor,
     OccupancyGroup,
     Output,
+    Shade,
 )
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
+    Platform.CLIMATE,
     Platform.COVER,
     Platform.EVENT,
     Platform.FAN,
@@ -40,6 +47,35 @@ ATTR_ACTION = "action"
 ATTR_FULL_ID = "full_id"
 ATTR_UUID = "uuid"
 
+# Services for firing the main repeater's programmed timeclock events.
+SERVICE_RUN_TIMECLOCK_EVENT = "run_timeclock_event"
+SERVICE_SET_TIMECLOCK_EVENT_ENABLED = "set_timeclock_event_enabled"
+SERVICE_SET_OCCUPANCY_SENSOR = "set_occupancy_sensor"
+
+RUN_TIMECLOCK_EVENT_SCHEMA = vol.Schema(
+    {
+        vol.Required("timeclock_id"): vol.Coerce(int),
+        vol.Required("event_index"): vol.Coerce(int),
+    }
+)
+
+SET_TIMECLOCK_EVENT_ENABLED_SCHEMA = vol.Schema(
+    {
+        vol.Required("timeclock_id"): vol.Coerce(int),
+        vol.Required("event_index"): vol.Coerce(int),
+        vol.Required("enabled"): bool,
+    }
+)
+
+OCCUPANCY_SENSOR_STATES = ("on", "off", "vacancy")
+
+SET_OCCUPANCY_SENSOR_SCHEMA = vol.Schema(
+    {
+        vol.Required("prefix"): str,
+        vol.Required("state"): vol.In(OCCUPANCY_SENSOR_STATES),
+    }
+)
+
 type LutronConfigEntry = ConfigEntry[LutronData]
 
 
@@ -49,8 +85,11 @@ class LutronData:
 
     client: Lutron
     binary_sensors: list[tuple[str, OccupancyGroup]]
+    blinds: list[tuple[str, Output]]
     buttons: list[tuple[str, Keypad, Button]]
+    climates: list[tuple[str, HVAC]]
     covers: list[tuple[str, Output]]
+    motors: list[tuple[str, Output]]
     fans: list[tuple[str, Output]]
     lights: list[tuple[str, Output]]
     scenes: list[tuple[str, Keypad, Button, Led | None]]
@@ -84,8 +123,11 @@ async def async_setup_entry(
     entry_data = LutronData(
         client=lutron_client,
         binary_sensors=[],
+        blinds=[],
         buttons=[],
+        climates=[],
         covers=[],
+        motors=[],
         fans=[],
         lights=[],
         scenes=[],
@@ -137,6 +179,28 @@ async def async_setup_entry(
                 config_entry.entry_id,
             )
 
+    # HVAC controllers (thermostats) live in their own top-level node, not
+    # under an area, so they are parsed in a separate loop.
+    for hvac in lutron_client.hvacs:
+        _LOGGER.debug("Working on HVAC %s", hvac.name)
+        entry_data.climates.append(("", hvac))
+        _async_check_entity_unique_id(
+            hass,
+            entity_registry,
+            Platform.CLIMATE,
+            hvac.uuid,
+            hvac.legacy_uuid,
+            entry_data.client.guid,
+        )
+        _async_check_device_identifiers(
+            hass,
+            device_registry,
+            hvac.uuid,
+            hvac.legacy_uuid,
+            entry_data.client.guid,
+            config_entry.entry_id,
+        )
+
     device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id,
         identifiers={(DOMAIN, lutron_client.guid)},
@@ -145,6 +209,8 @@ async def async_setup_entry(
     )
 
     config_entry.runtime_data = entry_data
+
+    _register_timeclock_services(hass, config_entry)
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
@@ -160,7 +226,14 @@ def _setup_output(
 ) -> None:
     """Set up a Lutron output."""
     _LOGGER.debug("Working on output %s", output.type)
-    if output.type == "SYSTEM_SHADE":
+    if isinstance(output, Blind):
+        # Venetian blinds, motors and shades all map onto the cover platform.
+        entry_data.blinds.append((area_name, output))
+        platform = Platform.COVER
+    elif isinstance(output, Motor):
+        entry_data.motors.append((area_name, output))
+        platform = Platform.COVER
+    elif isinstance(output, Shade):
         entry_data.covers.append((area_name, output))
         platform = Platform.COVER
     elif output.type == "CEILING_FAN_TYPE":
@@ -327,6 +400,101 @@ def _async_check_keypad_identifiers(
     )
 
 
+def _register_timeclock_services(
+    hass: HomeAssistant, config_entry: LutronConfigEntry
+) -> None:
+    """Register the timeclock services if they are not already registered."""
+    entry_id = config_entry.entry_id
+
+    def _client() -> Lutron:
+        """Return the client of the config entry these services target."""
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.runtime_data is None:
+            raise HomeAssistantError(
+                "The Lutron config entry is no longer available"
+            )
+        return entry.runtime_data.client
+
+    if not hass.services.has_service(DOMAIN, SERVICE_RUN_TIMECLOCK_EVENT):
+
+        async def async_run_timeclock_event(call: ServiceCall) -> None:
+            """Execute a programmed timeclock event by index."""
+            client = _client()
+            client.timeclock_execute_event(
+                call.data["timeclock_id"], call.data["event_index"]
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_RUN_TIMECLOCK_EVENT,
+            async_run_timeclock_event,
+            schema=RUN_TIMECLOCK_EVENT_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_TIMECLOCK_EVENT_ENABLED):
+
+        async def async_set_timeclock_event_enabled(call: ServiceCall) -> None:
+            """Enable or disable a programmed timeclock event."""
+            client = _client()
+            client.timeclock_set_event_enabled(
+                call.data["timeclock_id"],
+                call.data["event_index"],
+                call.data["enabled"],
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_TIMECLOCK_EVENT_ENABLED,
+            async_set_timeclock_event_enabled,
+            schema=SET_TIMECLOCK_EVENT_ENABLED_SCHEMA,
+        )
+
+    if not hass.services.has_service(DOMAIN, SERVICE_SET_OCCUPANCY_SENSOR):
+
+        async def async_set_occupancy_sensor(call: ServiceCall) -> None:
+            """Set an occupancy sensor (group) state via its timeclock event.
+
+            The target event is resolved by name: '<prefix> <state>', where
+            the state suffix ('On'/'Off'/'Vac') is derived from the requested
+            state. Only events programmed for the repeater's hardcoded
+            occupancy mode are considered; the library handles any required
+            timeclock mode round-trip internally.
+            """
+            client = _client()
+            prefix = call.data["prefix"]
+            state = call.data["state"]
+            errors = []
+            for timeclock in client.timeclocks:
+                try:
+                    timeclock.set_occupancy_sensor(prefix, state)
+                    return
+                except LutronException as ex:
+                    errors.append(str(ex))
+            raise HomeAssistantError(
+                "No occupancy sensor event %r found in any timeclock: %s"
+                % (prefix, "; ".join(errors) if errors else "no timeclocks")
+            )
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_SET_OCCUPANCY_SENSOR,
+            async_set_occupancy_sensor,
+            schema=SET_OCCUPANCY_SENSOR_SCHEMA,
+        )
+
+
+def _remove_timeclock_services(hass: HomeAssistant) -> None:
+    """Remove the timeclock services registered by this integration."""
+    for service in (
+        SERVICE_RUN_TIMECLOCK_EVENT,
+        SERVICE_SET_TIMECLOCK_EVENT_ENABLED,
+        SERVICE_SET_OCCUPANCY_SENSOR,
+    ):
+        if hass.services.has_service(DOMAIN, service):
+            hass.services.async_remove(DOMAIN, service)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: LutronConfigEntry) -> None:
     """Clean up resources and entities associated with the integration."""
+    _remove_timeclock_services(hass)
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

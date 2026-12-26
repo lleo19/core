@@ -1,0 +1,57 @@
+run_timeclock_event:
+  name: Run timeclock event
+  description: Execute a programmed timeclock event by index.
+  fields:
+    timeclock_id:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 255
+    event_index:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 255
+set_timeclock_event_enabled:
+  name: Set timeclock event enabled
+  description: Enable or disable a programmed timeclock event.
+  fields:
+    timeclock_id:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 255
+    event_index:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 255
+    enabled:
+      required: true
+      selector:
+        boolean:
+set_occupancy_sensor:
+  name: Set occupancy sensor
+  description: >-
+    Set an occupancy sensor (group) state by firing its programmed timeclock
+    event. The event is resolved by name: '<prefix> <state>', where the state
+    suffix ('On'/'Off'/'Vac') is derived from the requested state. Only events
+    programmed for the repeater's 'Occupancy Sensor Events' timeclock mode are
+    considered; any required timeclock mode round-trip is handled internally.
+  fields:
+    prefix:
+      required: true
+      selector:
+        text:
+    state:
+      required: true
+      selector:
+        select:
+          options:
+            - "on"
+            - "off"
+            - "vacancy"

@@ -41,6 +41,12 @@
           "on": "[%key:common::state::on%]",
           "slow_flash": "Slow flash"
         }
+      },
+      "schedule_hold": {
+        "state": {
+          "following_schedule": "Following schedule",
+          "permanent_hold": "Permanent hold"
+        }
       }
     }
   },

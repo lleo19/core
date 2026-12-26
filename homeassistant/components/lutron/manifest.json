@@ -1,18 +1,22 @@
 {
   "domain": "lutron",
-  "name": "Lutron",
+  "name": "Lutron RadioRA2",
   "categories": [
+    "climate.thermostats_heating",
     "lighting.lighting_systems",
     "plugs_switches",
     "blinds_curtains"
   ],
-  "codeowners": ["@cdheiser", "@wilburCForce"],
+  "codeowners": [],
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/lutron",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "loggers": ["pylutron"],
-  "requirements": ["pylutron==0.4.4"],
+  "requirements": [
+    "pylutron @ git+https://github.com/lleo19/pylutron@custom"
+  ],
+  "version": "0.1.0",
   "single_config_entry": true
 }

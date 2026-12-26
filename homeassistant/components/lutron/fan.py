@@ -1,5 +1,6 @@
 """Lutron fan platform."""
 
+from collections.abc import Mapping
 from typing import Any, override
 
 from pylutron import Output
@@ -77,6 +78,12 @@ class LutronFan(LutronDevice, FanEntity):
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the fan off."""
         self.set_percentage(0)
+
+    @property
+    @override
+    def extra_state_attributes(self) -> Mapping[str, Any] | None:
+        """Return the state attributes."""
+        return {"lutron_integration_id": self._lutron_device.id}
 
     @override
     def _request_state(self) -> None:
