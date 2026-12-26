@@ -65,12 +65,15 @@ pylutron library modifications (``custom`` branch)
 Planning notes: programming timeclock events in the Lutron software
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The Lutron integration protocol offers no command to turn an occupancy
-sensor on or off programmatically, so the ``lutron.set_occupancy_sensor``
-service works by firing timeclock events that must be pre-programmed in the
-Lutron configuration software (RadioRA 2). **Without this programming the
-occupancy on/off/vacancy functionality will not work** — the service raises
-"Occupancy sensor event ... not found" and lists the occupancy events the
+The Lutron occupancy sensors can be programmed to turn on, off or vacancy_only mode
+(depending on sensor model) in the timeclock programming, but the schedule is fixed, 
+and not easily modifiable based on conditions or other logic. This modified Lutron 
+component introduces the timeclock function to be able to run pre-programmed timeclock 
+events at will. The pre-programmed timeclock events do not expose any identifier to
+match with existing areas and/or occupancy sensors, hence this information needs
+to be hardcoded by the user into the name of the timeclock event. 
+**Without this programming the occupancy on/off/vacancy functionality will not work**
+— the service raises "Occupancy sensor event ... not found" and lists the occupancy events the
 repeater actually has.
 
 The naming conventions the library expects:
@@ -90,17 +93,31 @@ The naming conventions the library expects:
 
    ``<prefix>`` is free-form: it is whatever you pass as the service's
    ``prefix`` field. For example, with prefix ``Kitchen``, program the
-   events ``Kitchen On``, ``Kitchen Off`` and ``Kitchen Vac``.
+   events ``Kitchen On``, ``Kitchen Off`` and ``Kitchen Vac``(this is model dependent).
 3. Program each event's actions to do whatever is needed to control the
    occupancy group (for example, enable or disable the group's sensing).
    The library only fires the event; the programmed actions are yours to
    define.
+Multiple OCC sensors can be added to an area, and they all should be programmed into one event.
+E.g. using the conventions above, if kitchen area has 3 OCC sensors, the ``Kitchen On``
+event would include ``OCC sensor1``,``OCC sensor2`` and ``OCC sensor3`` programmed to
+be on. The time that these events are programmed are not relevant, it is recommended
+that a time be chosen when the main repeater is not 'busy', either middle of day or night.
 
 Mode handling is automatic: if the repeater's current timeclock mode does
 not run the event, the library switches to the occupancy mode, executes the
-event, and restores the previous mode.
+event, and restores the previous mode. The state of the device is maintained across
+timeclock modes. For example: if the Normal timeclock mode has 2 events which turn on
+the OCC sensors in the kitchen at 8:00AM, and turn off the OCC sensor at 9:00PM.
+There are also 2 separate events programmed to the ``Occupancy Sensor Events`` mode,
+``Kitchen On`` event for 1:01PM, ``Kitchen Off`` event for 1:02PM. The home-owner
+has guests over and would like to turn off the motion sensor in the kitchen to
+avoid that the lights may go out after the occupancy times out. In homeassistant a
+button could be programmed to fire the activity 'Kitchen sensors Off' The timeclock events
+programmed to normal mode will continue as scheduled, i.e. kitchen sensors will turn on
+at 8:00AM next morning. 
 
-Note that the ``lutron.run_timeclock_event`` and
+Note: that the ``lutron.run_timeclock_event`` and
 ``lutron.set_timeclock_event_enabled`` services address events by numeric
 ``timeclock_id`` / ``event_index`` instead. Event numbers are project
 dependent and can shift when events are added, removed or reordered in the
@@ -141,6 +158,9 @@ built-in one:
    ``custom`` branch of the pylutron repository must be pushed to GitHub.
 3. Add the integration from the UI: *Settings → Devices & Services → Add
    Integration → Lutron RadioRA2*.
+
+
+
 
 |screenshot-states|
 
