@@ -62,6 +62,51 @@ pylutron library modifications (``custom`` branch)
   from leaked request waiters, out-of-range paired setpoints, and event
   dispatch over a subscriber snapshot.
 
+Planning notes: programming timeclock events in the Lutron software
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The Lutron integration protocol offers no command to turn an occupancy
+sensor on or off programmatically, so the ``lutron.set_occupancy_sensor``
+service works by firing timeclock events that must be pre-programmed in the
+Lutron configuration software (RadioRA 2). **Without this programming the
+occupancy on/off/vacancy functionality will not work** — the service raises
+"Occupancy sensor event ... not found" and lists the occupancy events the
+repeater actually has.
+
+The naming conventions the library expects:
+
+1. Create a timeclock **mode** named ``Occupancy Sensor Events``. The mode
+   name is matched case-insensitively but is otherwise hardcoded; it is how
+   the library identifies the events that toggle occupancy sensors, keeping
+   time-bound homeowner events (programmed for modes like Away/Normal) out
+   of scope.
+2. Create one timeclock **event per state**, assigned to that mode, named
+   ``<prefix> <suffix>``, where ``<suffix>`` is one of (matched
+   case-insensitively):
+
+   - ``On`` — sets the sensor state to ``on``
+   - ``Off`` — sets the sensor state to ``off``
+   - ``Vac`` — sets the sensor state to ``vacancy``
+
+   ``<prefix>`` is free-form: it is whatever you pass as the service's
+   ``prefix`` field. For example, with prefix ``Kitchen``, program the
+   events ``Kitchen On``, ``Kitchen Off`` and ``Kitchen Vac``.
+3. Program each event's actions to do whatever is needed to control the
+   occupancy group (for example, enable or disable the group's sensing).
+   The library only fires the event; the programmed actions are yours to
+   define.
+
+Mode handling is automatic: if the repeater's current timeclock mode does
+not run the event, the library switches to the occupancy mode, executes the
+event, and restores the previous mode.
+
+Note that the ``lutron.run_timeclock_event`` and
+``lutron.set_timeclock_event_enabled`` services address events by numeric
+``timeclock_id`` / ``event_index`` instead. Event numbers are project
+dependent and can shift when events are added, removed or reordered in the
+repeater program; the occupancy sensor lookup is by name and is therefore
+the more robust option.
+
 Manual installation
 ~~~~~~~~~~~~~~~~~~~
 
